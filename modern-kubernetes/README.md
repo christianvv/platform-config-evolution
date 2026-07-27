@@ -131,11 +131,50 @@ directly.
 Both phases in this directory are validated automatically on every push and
 pull request via GitHub Actions
 (`.github/workflows/validate-k8s.yml`) — see the CI badge on the top-level
-repo README. The workflow runs [kubeconform](https://github.com/yannh/kubeconform)
-against the raw manifests in `manifests/`, and separately runs `helm lint`
-plus kubeconform against the rendered output of `helm template` for the
-chart in `helm/devops-tools/`, catching templating bugs that `helm lint`
-alone might miss. Neither check requires a live cluster.
+repo README. The workflow has three jobs:
+
+1. **`validate-manifests`** runs [kubeconform](https://github.com/yannh/kubeconform)
+   against the raw manifests in `manifests/`.
+2. **`validate-helm-chart`** runs `helm lint` plus kubeconform against the
+   rendered output of `helm template` for the chart in `helm/devops-tools/`,
+   catching templating bugs that `helm lint` alone might miss.
+3. **`kind-live-deploy`** goes a step further than the first two — which are
+   static checks that never touch a real cluster — by actually spinning up
+   a [Kind](https://kind.sigs.k8s.io/) (Kubernetes-in-Docker) cluster,
+   `helm install`-ing the chart with its default values, and verifying the
+   workloads come up for real. This is the Kubernetes equivalent of what
+   the companion Terraform repo's CI does with a live floci (local AWS
+   emulator) apply/destroy cycle: moving from "this validates" to "this
+   runs."
+
+### What `kind-live-deploy` actually checks
+
+After creating the two required Secrets (with disposable CI-only values —
+same imperative pattern as everywhere else in this repo) and waiting for
+each of the five Deployments to roll out (`kubectl rollout status`, one at
+a time, 180s timeout each), the job smoke-tests each workload with a real
+protocol-level check, not just "the pod is Running":
+
+| Workload | Check | Why this form |
+|---|---|---|
+| `source-control` (Gitea) | `GET /api/healthz` | Gitea's documented health endpoint |
+| `artifact-repo` (Docker Registry) | `GET /v2/` | The Docker Registry HTTP API's own version/health check |
+| `monitoring` (Prometheus) | `GET /-/ready` | Prometheus's documented readiness endpoint |
+| `directory-services` (OpenLDAP) | Anonymous root DSE query (`ldapsearch -b "" -s base namingContexts`) | LDAP has no HTTP endpoint; root DSE queries are answered anonymously by `slapd` regardless of the directory's own ACLs, so this is a genuine protocol-level check, not a fallback |
+| `cicd-runner` (GitLab Runner) | Rollout status only | No Service and no HTTP endpoint exist for this workload, by design — see [the placeholder note above](#cicd-runner-a-documented-placeholder). There is nothing further to smoke-test |
+
+None of the Deployments define a `readinessProbe`, so `kubectl rollout
+status` only confirms each container started without crashing — not that
+the application inside has finished its own startup. Each HTTP/LDAP smoke
+test retries for up to 30 seconds before failing, to give the real
+application a fair startup window rather than a single premature check.
+
+Whether something goes wrong or not, the job dumps
+`kubectl get all -n devops-tools -o wide` and `kubectl describe pods` before
+tearing down, so a failed run has something to debug from. Cleanup —
+`helm uninstall` and deleting the Kind cluster — runs unconditionally
+(`if: always()`), mirroring the destroy step in the companion Terraform
+repo's CI.
 
 ---
 

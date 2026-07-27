@@ -149,13 +149,17 @@ hostnames, IP addresses, credentials, or internal program identifiers
 appear anywhere in either part, and the two Kubernetes Secrets it depends
 on are created imperatively and never committed to any file.
 
-**CI scope:** the GitHub Actions workflow (badge above) validates
-`modern-kubernetes/` only — kubeconform against the raw manifests, plus
-`helm lint` and kubeconform against the rendered Helm chart output, on
-every push and pull request. `legacy-saltstack/` is intentionally not
-covered: its state files use Jinja templating and aren't valid YAML on
-their own, so a real check would require rendering them against a live
-Salt master, which is disproportionate for CI on a portfolio repo.
+**CI scope:** the GitHub Actions workflow (badge above) covers
+`modern-kubernetes/` only, on every push and pull request, in three jobs —
+kubeconform against the raw manifests, `helm lint` plus kubeconform against
+the rendered Helm chart output, and a live deploy that actually spins up a
+Kind cluster, `helm install`s the chart, and smoke-tests each workload
+before tearing everything down. See
+[`modern-kubernetes/README.md`](modern-kubernetes/README.md#continuous-integration)
+for what each job checks. `legacy-saltstack/` is intentionally not covered:
+its state files use Jinja templating and aren't valid YAML on their own,
+so a real check would require rendering them against a live Salt master,
+which is disproportionate for CI on a portfolio repo.
 
 ---
 
